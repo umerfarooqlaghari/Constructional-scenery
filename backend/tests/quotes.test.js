@@ -84,11 +84,16 @@ describe.each(['md', 'accountant', 'coordinator'])('quotes access: %s', role => 
   });
 });
 
-describe('guest is read-only', () => {
-  test('guest can list quotes', async () => {
-    routeSql([[/FROM quotes q/, []]]);
+describe('guest cannot access commercial quotes (current policy)', () => {
+  test('guest cannot list quotes', async () => {
     const res = await request(app).get('/api/quotes').set(authHeader('guest'));
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(403);
+  });
+  test('guest cannot read quote details or PDF', async () => {
+    for (const suffix of ['', '/pdf']) {
+      const res = await request(app).get(`/api/quotes/${QUOTE_ID}${suffix}`).set(authHeader('guest'));
+      expect(res.status).toBe(403);
+    }
   });
 
   test('guest cannot create a quote', async () => {
@@ -482,12 +487,12 @@ describe('revising a quote', () => {
 describe('quote PDF', () => {
   const SEND_ID = '55555555-5555-5555-5555-555555555555';
 
-  test('downloads the current quote (guest can too)', async () => {
+  test('downloads the current quote (authorised accountant)', async () => {
     routeSql([
       [/FROM quotes q/, [{ ...draftQuote({ revision: 1 }), production_name: 'Les Mis' }]],
       [/FROM quote_lines WHERE quote_id/, LINES],
     ]);
-    const res = await request(app).get(`/api/quotes/${QUOTE_ID}/pdf`).set(authHeader('guest')).buffer(true).parse(binary);
+    const res = await request(app).get(`/api/quotes/${QUOTE_ID}/pdf`).set(authHeader('accountant')).buffer(true).parse(binary);
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toBe('application/pdf');
     expect(res.headers['content-disposition']).toMatch(/attachment; filename="CSL-Q-0041.pdf"/);
@@ -540,14 +545,14 @@ describe('secure preview link (no login)', () => {
 describe('the share token is never exposed in reads', () => {
   const withToken = { ...draftQuote({ status: 'sent', revision: 1 }), share_token: 'abcdefghijklmnopqrstuvwxyz012345' };
 
-  test.each(['md', 'guest'])('list (%s)', async role => {
+  test.each(['md', 'accountant', 'coordinator'])('list (%s)', async role => {
     routeSql([[/FROM quotes q/, [withToken]]]);
     const res = await request(app).get('/api/quotes').set(authHeader(role));
     expect(res.status).toBe(200);
     expect(res.body[0]).not.toHaveProperty('share_token');
   });
 
-  test.each(['md', 'guest'])('detail (%s)', async role => {
+  test.each(['md', 'accountant', 'coordinator'])('detail (%s)', async role => {
     routeSql([[/FROM quotes q/, [withToken]]]);
     const res = await request(app).get(`/api/quotes/${QUOTE_ID}`).set(authHeader(role));
     expect(res.status).toBe(200);

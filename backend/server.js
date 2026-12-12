@@ -454,6 +454,15 @@ async function start() {
   const { ensureForecastingTables } = require('./services/forecastingSchemaGuard');
   await ensureForecastingTables();
 
+  // Daily closing observations are opt-in only, after migration and acceptance.
+  if (process.env.DAILY_CLOSE_ENABLED === 'true') {
+    const { captureDailyClose } = require('./services/dailyCloseService');
+    cron.schedule('55 23 * * *', async () => {
+      try { const result = await captureDailyClose(db); console.log('[CRON] Daily close', result.date, result.created ? 'captured' : 'already captured'); }
+      catch (err) { console.error('[CRON] Daily close capture failed:', err.message); }
+    }, { timezone: 'Europe/London' });
+  }
+
   // ── Daily handover alert cron — 07:00 UTC every day ──────────────────────────
   const { runHandoverAlerts } = require('./Controllers/productionsController');
   cron.schedule('0 7 * * *', async () => {

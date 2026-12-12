@@ -34,7 +34,7 @@ const DAY_MAP = {
  * Record one cost_report_entry per finalised timesheet for the given week.
  * Called atomically inside the processPayRun transaction.
  */
-const recordWeeklyLabour = async (weekEndingDate, productionId, client) => {
+const recordWeeklyLabour = async (weekEndingDate, productionId, client, timesheetIds = null) => {
   const { rows: timesheets } = await client.query(
     `SELECT t.id, t.production_id, t.crew_member_id, t.week_ending_date,
             t.gross_total, t.vat, t.grand_total, t.rate_multiplier,
@@ -44,8 +44,9 @@ const recordWeeklyLabour = async (weekEndingDate, productionId, client) => {
      JOIN crew_members cm ON t.crew_member_id = cm.id
      WHERE t.production_id    = $1
        AND t.week_ending_date = $2
-       AND t.status           = 'finalised'`,
-    [productionId, weekEndingDate]
+       AND t.status           = 'finalised'
+       AND ($3::uuid[] IS NULL OR t.id = ANY($3::uuid[]))`,
+    [productionId, weekEndingDate, timesheetIds]
   );
 
   for (const ts of timesheets) {

@@ -5,6 +5,7 @@ const { sendEmail, templates }        = require('../config/email');
 const fileStorage                     = require('../services/fileStorage');
 const { generatePoPdf, generatePoBackupPdf } = require('../services/poPdfService');
 const { recordSupplierCost, softDeleteEntry } = require('../services/costReportService');
+const { poAmounts } = require('../services/financialMath');
 const { generatePoListPdf }                   = require('../services/poPdfService');
 const { logAudit }                            = require('../services/auditService');
 const { unknownSetCodes, setCodeWarnings }   = require('../services/setCodeService');
@@ -271,12 +272,9 @@ const createPO = async (req, res) => {
       return res.status(400).json({ error: 'Cannot raise new POs on an archived production' });
 
     const po_number = await generatePoNumber();
-    const net = parseFloat(net_amount);
-    if (!Number.isFinite(net) || net < 0) return res.status(400).json({ error: 'net_amount must be a non-negative number' });
-    // Auto-calculate VAT at 20% if not provided; auto-calculate gross if not provided
-    const vatAmount   = vat          !== undefined ? parseFloat(vat)          : Math.round(net * 0.20 * 100) / 100;
-    const grossAmount = gross_amount !== undefined ? parseFloat(gross_amount) : Math.round((net + vatAmount) * 100) / 100;
-    if (!Number.isFinite(vatAmount) || vatAmount < 0 || !Number.isFinite(grossAmount) || grossAmount < 0) return res.status(400).json({ error: 'vat and gross_amount must be non-negative numbers' });
+    let net, vatAmount, grossAmount;
+    try { ({ net, vat: vatAmount, gross: grossAmount } = poAmounts(net_amount, vat, gross_amount)); }
+    catch (err) { return res.status(400).json({ error: err.message }); }
 
     const { rows } = await db.query(
       `INSERT INTO purchase_orders
@@ -384,7 +382,7 @@ const updatePO = async (req, res) => {
 
   try {
     const { rows: existing } = await db.query(
-      'SELECT status FROM purchase_orders WHERE id = $1',
+      'SELECT status, net_amount, vat, gross_amount FROM purchase_orders WHERE id = $1',
       [req.params.id]
     );
     if (!existing[0]) return res.status(404).json({ error: 'Purchase order not found' });
@@ -393,14 +391,23 @@ const updatePO = async (req, res) => {
     if (existing[0].status === 'voided')
       return res.status(403).json({ error: 'Cannot edit a voided purchase order — un-void it first' });
 
+    if (['net_amount', 'vat', 'gross_amount'].some(key => updates[key] !== undefined)) {
+      if (updates.net_amount !== undefined && updates.vat === undefined)
+        return res.status(400).json({ error: 'Supply VAT explicitly when changing the PO net amount' });
+      try {
+        const amounts = poAmounts(updates.net_amount ?? existing[0].net_amount, updates.vat ?? existing[0].vat, updates.gross_amount);
+        Object.assign(updates, { net_amount: amounts.net, vat: amounts.vat, gross_amount: amounts.gross });
+      } catch (err) { return res.status(400).json({ error: err.message }); }
+    }
     const fields    = Object.keys(updates);
     const values    = Object.values(updates);
     const setClause = fields.map((f, i) => `${f} = $${i + 1}`).join(', ');
 
     const { rows } = await db.query(
-      `UPDATE purchase_orders SET ${setClause} WHERE id = $${fields.length + 1} RETURNING *`,
+      `UPDATE purchase_orders SET ${setClause} WHERE id = ${fields.length + 1} AND status NOT IN ('approved', 'voided') RETURNING *`,
       [...values, req.params.id]
     );
+    if (!rows[0]) return res.status(409).json({ error: 'PO status changed; refresh before editing' });
     const warnings = (updates.set_code !== undefined || updates.production_id !== undefined) ? await poSetCodeWarnings(rows[0]) : [];
     res.json(warnings.length ? { ...rows[0], warnings } : rows[0]);
   } catch (err) {
@@ -598,7 +605,7 @@ const approvePO = async (req, res) => {
       `SELECT po.*, p.name AS prod_name
        FROM purchase_orders po
        JOIN productions p ON po.production_id = p.id
-       WHERE po.id = $1`,
+       WHERE po.id = $1 FOR UPDATE OF po`,
       [req.params.id]
     );
 
@@ -607,14 +614,19 @@ const approvePO = async (req, res) => {
     if (po.status !== 'submitted' && po.status !== 'invoice_received')               { await client.query('ROLLBACK'); return res.status(409).json({ error: 'PO must be submitted before it can be approved' }); }
 
 
+    try { poAmounts(po.net_amount, po.vat, po.gross_amount); }
+    catch (err) { await client.query('ROLLBACK'); return res.status(400).json({ error: err.message }); }
+
     // Update PO status
     const { rows: [updated] } = await client.query(
       `UPDATE purchase_orders
        SET status = 'approved', approved_by = $1, approved_at = NOW()
-       WHERE id = $2
+       WHERE id = $2 AND status IN ('submitted', 'invoice_received')
        RETURNING *`,
       [req.user.id, req.params.id]
     );
+
+    if (!updated) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'PO status changed; refresh before approval' }); }
 
     // Feed cost into Cost Report (same transaction — rolls back on failure)
     await recordSupplierCost({ ...po, ...updated }, client);

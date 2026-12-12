@@ -1,3 +1,4 @@
+const { pence, pounds, withholding: calculateWithholding } = require('../services/financialMath');
 const db                           = require('../config/db');
 const { sendEmail, templates }     = require('../config/email');
 const fileStorage                  = require('../services/fileStorage');
@@ -229,8 +230,8 @@ const fetchTimesheetsForExport = async (query) => {
             p.name AS prod_name,
             COALESCE(te_agg.days_worked, 0)::int   AS days_worked,
             COALESCE(te_agg.ot_hours_total, 0)     AS ot_hours_total,
-            pr.status                               AS pay_run_status,
-            pri.net_amount                          AS pay_run_net_amount
+            pri.processed_status AS pay_run_status,
+            pri.net_amount AS pay_run_net_amount, pri.gross_amount AS pay_run_gross_amount, pri.withholding_amount AS pay_run_withholding_amount
      FROM timesheets t
      JOIN crew_members cm ON t.crew_member_id = cm.id
      JOIN productions  p  ON t.production_id  = p.id
@@ -241,8 +242,12 @@ const fetchTimesheetsForExport = async (query) => {
        FROM timesheet_entries
        GROUP BY timesheet_id
      ) te_agg ON te_agg.timesheet_id = t.id
-     LEFT JOIN pay_run_items pri ON pri.timesheet_id = t.id
-     LEFT JOIN pay_runs       pr  ON pr.id = pri.pay_run_id AND pr.status = 'processed'
+     LEFT JOIN LATERAL (
+       SELECT i.*, pr0.status AS processed_status FROM pay_run_items i
+       JOIN pay_runs pr0 ON pr0.id=i.pay_run_id AND pr0.status='processed'
+       WHERE i.timesheet_id=t.id ORDER BY pr0.processed_at DESC NULLS LAST, i.id LIMIT 1
+     ) pri ON true
+     LEFT JOIN pay_runs pr ON pr.id=pri.pay_run_id
      ${where}
      ORDER BY t.week_ending_date DESC, cm.last_name, cm.first_name`,
     params
@@ -272,13 +277,11 @@ const exportTimesheetsCSV = async (req, res) => {
     const lines = [header.map(esc).join(',')];
 
     rows.forEach(r => {
-      const gross       = parseFloat(r.grand_total || 0);
-      const isPAYE      = r.employment_status === 'paye';
-      const withholdRate = isPAYE ? parseFloat(r.paye_withholding_rate || 0) / 100 : 0;
-      const withholding  = (gross * withholdRate).toFixed(2);
-      const payRunAmt    = r.pay_run_net_amount != null
-        ? parseFloat(r.pay_run_net_amount).toFixed(2)
-        : (gross - parseFloat(withholding)).toFixed(2);
+      const gross = parseFloat(r.pay_run_gross_amount ?? r.grand_total ?? 0);
+      const isPAYE = r.employment_status === 'paye';
+      const deduction = r.pay_run_withholding_amount != null ? parseFloat(r.pay_run_withholding_amount) : calculateWithholding(gross,isPAYE ? (r.paye_withholding_rate || 0) : 0);
+      const withholding = deduction.toFixed(2);
+      const payRunAmt = r.pay_run_net_amount != null ? parseFloat(r.pay_run_net_amount).toFixed(2) : pounds(pence(gross)-pence(deduction)).toFixed(2);
 
       lines.push([
         r.crew_number,
@@ -359,9 +362,8 @@ const getPayeReport = async (req, res) => {
         paid     = parseFloat(r.net_amount);
       } else {
         gross    = parseFloat(r.grand_total || 0);
-        const rate = r.employment_status === 'paye' ? parseFloat(r.paye_withholding_rate || 0) / 100 : 0;
-        deducted = Math.round(gross * rate * 100) / 100;
-        paid     = r2(gross - deducted);
+        deducted = calculateWithholding(gross, r.employment_status === 'paye' ? (r.paye_withholding_rate || 0) : 0);
+        paid = pounds(pence(gross)-pence(deducted));
       }
       const c = byCrew.get(r.crew_member_id) || {
         crew_member_id: r.crew_member_id,

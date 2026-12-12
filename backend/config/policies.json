@@ -433,7 +433,9 @@
       "PUT /api/attendance/:crewMemberId/:date",
       "GET /api/attendance/summary",
       "GET /api/attendance/export",
-      "POST /api/ladders/:id/clear"
+      "POST /api/ladders/:id/clear",
+      "GET /api/dashboard/daily-control-room",
+      "GET /api/dashboard/daily-close"
     ]
   },
   "construction_accountant": {
@@ -1357,7 +1359,6 @@
       "GET /api/dashboard/po-spend",
       "GET /api/dashboard/productions",
       "GET /api/dashboard/weekly-pl",
-      "GET /api/data-sync/download/:id",
       "GET /api/data-sync/history",
       "GET /api/data-sync/status",
       "GET /api/emailing/messages",
@@ -1391,7 +1392,6 @@
       "GET /api/hire-equipment/:id",
       "GET /api/it-resources",
       "GET /api/it-resources/:id",
-      "GET /api/it-resources/:id/credentials",
       "GET /api/ladders",
       "GET /api/ladders/:id",
       "GET /api/materials-catalogue",

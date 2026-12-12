@@ -72,9 +72,9 @@ const updateRatio = async (req, res) => {
     const existing = active.find(r => r.id && r.id === req.params.id);
     if (!existing) return res.status(404).json({ error: 'Active ratio not found' });
 
-    // Check that all other active ratios + new value sum to ~100%
+    // Check that all other active ratios + new value sum to exactly 100%
     const otherSum = active.filter(r => r.id !== req.params.id).reduce((s, r) => s + parseFloat(r.percentage), 0);
-    if (Math.abs(otherSum + newPct - 1.0) > 0.005)
+    if (Math.abs(otherSum + newPct - 1.0) > 1e-9)
       return res.status(400).json({
         error: `Ratios must sum to 100%. Current others sum: ${(otherSum * 100).toFixed(1)}%, new value: ${(newPct * 100).toFixed(1)}%. Total would be ${((otherSum + newPct) * 100).toFixed(1)}%.`,
       });

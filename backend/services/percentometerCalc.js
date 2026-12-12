@@ -12,6 +12,7 @@
  * and saved scenarios (forecasts.percentometer_total), so they can never disagree (fixes F-B).
  */
 const db = require('../config/db');
+const { pence, pounds } = require('./financialMath');
 
 const DEFAULT_ATL_PCT = 25;
 const ATL_SETTING_KEY = 'percentometer_atl_pct';
@@ -83,13 +84,16 @@ const calculate = ({ knownCost, knownCostType = KNOWN_COST_TYPE, ratios, atlPct 
   if (!Number.isFinite(cost) || cost <= 0) return { error: 'known_cost must be a positive number' };
   const atl = parseAtlPct(atlPct);
   if (atl == null) return { error: 'atl_pct must be a number from 0 to less than 100' };
+  if (!Array.isArray(ratios) || !ratios.length || ratios.some(r => !Number.isFinite(Number(r.percentage)) || Number(r.percentage) < 0 || Number(r.percentage) > 1) || new Set(ratios.map(r => r.cost_type)).size !== ratios.length || Math.abs(ratios.reduce((s, r) => s + Number(r.percentage), 0) - 1) > 1e-9) return { error: 'Active ratios must be unique and sum to exactly 100%' };
   const known = ratios.find(r => r.cost_type === knownCostType);
   if (!known) return { error: `Unknown cost type: ${knownCostType}` };
   const knownShare = parseFloat(known.percentage);
   if (!(knownShare > 0)) return { error: `${knownCostType} has no ratio to scale from` };
 
   const atlFraction = atl / 100;
-  const total = cost / (knownShare * (1 - atlFraction));
+  const knownPence = pence(cost);
+  const total = pounds(knownPence) / (knownShare * (1 - atlFraction));
+  if (!Number.isFinite(total) || total * 100 > Number.MAX_SAFE_INTEGER) return { error: 'Estimated total exceeds supported money range' };
   const breakdown = ratios.map(r => {
     const base  = parseFloat(r.percentage);
     const share = base * (1 - atlFraction);
@@ -106,11 +110,28 @@ const calculate = ({ knownCost, knownCostType = KNOWN_COST_TYPE, ratios, atlPct 
       cost_type: ATL_COST_TYPE, base_percentage: null, percentage: atl, estimated_value: r2(total * atlFraction), is_atl: true,
     });
   }
+  // Allocate residual pennies to non-anchor categories, prioritising largest rounding errors.
+  // Preserve the known-cost line exactly and never display a negative allocation.
+  const totalPence = pence(total);
+  const anchor = breakdown.findIndex(r => r.cost_type === knownCostType && !r.is_atl);
+  const allocated = breakdown.map((r, i) => i === anchor ? knownPence : pence(r.estimated_value));
+  let residual = totalPence - allocated.reduce((a, b) => a + b, 0);
+  const candidates = breakdown.map((r, i) => ({ i, error: total * (r.is_atl ? atlFraction : Number(ratios[i].percentage) * (1 - atlFraction)) * 100 - allocated[i] })).filter(x => x.i !== anchor);
+  candidates.sort((a, b) => residual > 0 ? b.error - a.error || a.i - b.i : a.error - b.error || a.i - b.i);
+  for (const { i } of candidates) {
+    if (!residual) break;
+    const step = Math.sign(residual);
+    if (allocated[i] + step < 0) continue;
+    allocated[i] += step;
+    residual -= step;
+  }
+  if (residual) return { error: 'Cannot reconcile estimated breakdown to the penny' };
+  breakdown.forEach((r, i) => { r.estimated_value = pounds(allocated[i]); });
   return {
-    known_cost:               r2(cost),
+    known_cost:               pounds(knownPence),
     known_cost_type:          knownCostType,
     atl_pct:                  atl,
-    total_estimated_job_cost: r2(total),
+    total_estimated_job_cost: pounds(totalPence),
     breakdown,
   };
 };

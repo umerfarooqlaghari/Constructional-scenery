@@ -105,7 +105,13 @@ describe('TECH-01 golden master: new calculator === original saveEntries maths',
         trade: 'Carpenters', rank: 'Chargehand', weekEndingDate: '2026-11-22', rateOverride, multiplier: 1,
       });
       expect({ dailyRate: rates.dailyRate, otRate: rates.otRate }).toEqual(expectedRates);
-      expect(calc.computeTotals(calc.normaliseEntries('ts', entries), rates, crew)).toEqual(expected);
+      // FIN-02: preserve all business rules, but compare payable components at decimal pennies.
+      const rounded = v => Math.round(Number((v * 100).toFixed(9))) / 100;
+      const components = ['weekly_rate', 'sixth_day_payment', 'seventh_day_payment', 'overtime_amount', 'meal_allowance_total', 'mileage_and_travel'];
+      const expectedRounded = Object.fromEntries(components.map(k => [k, rounded(expected[k])]));
+      const net = rounded(components.reduce((sum, k) => sum + expectedRounded[k], 0));
+      const vat = crew.employment_status === 'self_employed' && crew.vat_registration_number ? rounded(net * .2) : 0;
+      expect(calc.computeTotals(calc.normaliseEntries('ts', entries), rates, crew)).toEqual({ ...expectedRounded, gross_total: net, vat, grand_total: rounded(net + vat) });
     }
   });
 

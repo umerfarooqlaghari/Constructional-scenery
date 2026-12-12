@@ -181,22 +181,22 @@ const getUnbookedLabourTotal = async (productionId, asAtDate, db) => {
 };
 
 // ─── Read: hire equipment costs ──────────────────────────────────────────────
-const getHireCosts = async (productionId, db) => {
+const getHireCosts = async (productionId, db, asAtDate = null) => {
   const { rows } = await db.query(
     `SELECT * FROM hire_equipment WHERE production_id = $1 ORDER BY hire_start_date DESC`,
     [productionId]
   );
-  return rows.map(calcHireItem);
+  return rows.map(item => calcHireItem(item, asAtDate)).filter(item => item.weeks_hired > 0);
 };
 
 /** Cost of one hire_equipment row to date (weekly rate × whole weeks, min 1). Shared with liveCostService. */
-const calcHireItem = item => {
-  const start = new Date(item.hire_start_date);
-  const end = item.return_date ? new Date(item.return_date) : new Date();
-  start.setHours(0, 0, 0, 0);
-  end.setHours(0, 0, 0, 0);
-  const diffDays = Math.max(0, Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
-  const weeksHired = diffDays === 0 ? 1 : Math.ceil(diffDays / 7);
+const calcHireItem = (item, asAtDate = null) => {
+  const utcDay = d => new Date((d instanceof Date ? d.toISOString() : String(d)).slice(0, 10) + 'T00:00:00Z');
+  const start = utcDay(item.hire_start_date);
+  const cutoff = utcDay(asAtDate || new Date());
+  const end = item.return_date ? new Date(Math.min(+utcDay(item.return_date), +cutoff)) : cutoff;
+  const diffDays = Math.max(0, Math.round((end.getTime() - start.getTime()) / 86400000));
+  const weeksHired = start > cutoff ? 0 : Math.max(1, Math.ceil(diffDays / 7));
   const rate = parseFloat(item.weekly_hire_rate || 0);
   const totalCost = Number((rate * weeksHired).toFixed(2));
   return {
@@ -332,14 +332,12 @@ const getAsAtSnapshot = async (productionId, asAtDate, db, opts = {}) => {
       [productionId, asAtDate]
     ),
     invoicedToProduction(productionId, { asAtDate }, db),
-    getHireCosts(productionId, db),
+    getHireCosts(productionId, db, asAtDate),
     opts.includeUnbooked ? getUnbookedLabourTotal(productionId, asAtDate, db) : 0,
   ]);
 
-  // Filter hires that started on or before asAtDate
-  const totalHireCosts = hireItems
-    .filter(h => h.hire_start_date <= asAtDate)
-    .reduce((acc, h) => acc + h.total_cost, 0);
+  // Hire rows are already capped to the requested reporting date.
+  const totalHireCosts = hireItems.reduce((acc, h) => acc + h.total_cost, 0);
 
   const totalCosts    = parseFloat(snap.total_costs) + unbookedLabour + totalHireCosts;
   const totalInvoiced = invoiced.total;

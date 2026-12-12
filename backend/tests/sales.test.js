@@ -42,7 +42,7 @@ const ran = re => dbMock.queries.find(q => re.test(q.sql));
 beforeEach(() => dbMock.reset());
 afterEach(() => dbMock.query.mockImplementation(originalQuery));
 
-describe.each(['md', 'accountant', 'coordinator', 'guest'])('sales read access: %s', role => {
+describe.each(['md', 'accountant', 'coordinator'])('sales read access: %s', role => {
   test('lists invoices', async () => {
     routeSql([[/FROM inv/, [invoice()]]]);
     const res = await request(app).get('/api/sales/invoices').set(authHeader(role));
@@ -54,6 +54,13 @@ describe.each(['md', 'accountant', 'coordinator', 'guest'])('sales read access: 
     routeSql([[/GROUP BY production_id/, []]]);
     const res = await request(app).get('/api/sales/summary').set(authHeader(role));
     expect(res.status).toBe(200);
+  });
+});
+
+describe('guest cannot access commercial sales data (current policy)', () => {
+  test.each(['/api/sales/invoices','/api/sales/summary',`/api/sales/invoices/${INV_ID}/notes`])('denies %s', async path => {
+    const res = await request(app).get(path).set(authHeader('guest'));
+    expect(res.status).toBe(403);
   });
 });
 
@@ -214,7 +221,7 @@ describe("What's Owed summary", () => {
 describe('invoice comments', () => {
   test('says comments are unavailable when Xero is not connected', async () => {
     routeSql([[/SELECT xero_invoice_id FROM inv/, [{ xero_invoice_id: 'xero-abc' }]]]);
-    const res = await request(app).get(`/api/sales/invoices/${INV_ID}/notes`).set(authHeader('guest'));
+    const res = await request(app).get(`/api/sales/invoices/${INV_ID}/notes`).set(authHeader('accountant'));
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ available: false, notes: [] });
   });

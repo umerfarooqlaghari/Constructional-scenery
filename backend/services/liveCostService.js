@@ -247,6 +247,8 @@ const buildProductionPL = async (db, productions) => {
       draft_timesheets:   l.draft_count || 0,
       materials_charged:  materialsCharged,
       materials_po:       materialsPo,
+      po_count:           num(po.po_count),
+      po_total_all:       num(po.po_total),
       materials_po_approved: num(po.po_approved),
       materials_hire:     materialsHire,
       management_costs:   r2(num(l.labour_management) + num(po.po_management)),
@@ -257,12 +259,13 @@ const buildProductionPL = async (db, productions) => {
 };
 
 const sumPL = rows => {
-  const t = { budget_revenue: 0, labour_charged: 0, materials_charged: 0, profit_loss: 0, management_costs: 0 };
+  const t = { budget_revenue: 0, labour_charged: 0, materials_charged: 0, profit_loss: 0, management_costs: 0, budgeted_labour: 0, budgeted_materials: 0, unbudgeted_labour: 0, unbudgeted_materials: 0 };
   for (const r of rows) {
     t.labour_charged += r.labour_charged;
     t.materials_charged += r.materials_charged;
     t.management_costs += r.management_costs;
-    if (r.budget_revenue != null) { t.budget_revenue += r.budget_revenue; t.profit_loss += r.profit_loss; }
+    if (r.budget_revenue != null) { t.budget_revenue += r.budget_revenue; t.profit_loss += r.profit_loss; t.budgeted_labour += r.labour_charged; t.budgeted_materials += r.materials_charged; }
+    else { t.unbudgeted_labour += r.labour_charged; t.unbudgeted_materials += r.materials_charged; }
   }
   Object.keys(t).forEach(k => { t[k] = r2(t[k]); });
   // FB-03 (F-F): with no budgeted production there is no profit to total — report null ("—"),

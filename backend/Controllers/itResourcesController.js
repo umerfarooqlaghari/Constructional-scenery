@@ -40,10 +40,12 @@ const getITResourceCredentials = async (req, res) => {
     if (!rows.length) return res.status(404).json({ error: 'IT Resource not found' });
 
     const decryptedCredentials = decrypt(rows[0].credentials);
+    res.set('Cache-Control', 'private, no-store');
+    res.set('Pragma', 'no-cache');
     res.json({ credentials: decryptedCredentials });
   } catch (err) {
-    console.error('getITResourceCredentials error:', err);
-    res.status(500).json({ error: err.message });
+    console.error('getITResourceCredentials failed');
+    res.status(500).json({ error: 'Unable to retrieve credentials' });
   }
 };
 

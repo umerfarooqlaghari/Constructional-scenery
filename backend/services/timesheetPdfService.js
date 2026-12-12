@@ -1,3 +1,4 @@
+const { pence, pounds, withholding } = require('./financialMath');
 /**
  * Generates a full timesheet PDF (header info + daily grid + weekly totals).
  * Used as an email attachment when distributing or re-sending timesheets to crew.
@@ -187,8 +188,8 @@ const generateTimesheetPdf = (ts, entries) => {
     const grossTotalToInvoice = parseFloat(ts.grand_total ?? (timesheetTotal + vatAmount));
     const payeRate            = isPaye ? parseFloat(ts.paye_withholding_rate || 0) : 0;
     const payeRateLabel       = Number.isInteger(payeRate) ? String(payeRate) : payeRate.toFixed(2).replace(/\.?0+$/, '');
-    const payeWithheld        = isPaye && payeRate > 0 ? Math.round(grossTotalToInvoice * (payeRate / 100) * 100) / 100 : 0;
-    const payeNetPayable      = isPaye && payeRate > 0 ? Math.round((grossTotalToInvoice - payeWithheld) * 100) / 100 : grossTotalToInvoice;
+    const payeWithheld        = isPaye && payeRate > 0 ? withholding(grossTotalToInvoice,payeRate) : 0;
+    const payeNetPayable      = isPaye && payeRate > 0 ? pounds(pence(grossTotalToInvoice)-pence(payeWithheld)) : grossTotalToInvoice;
 
     totRow('Weekly Rate',      ts.weekly_rate);
     if (parseFloat(ts.sixth_day_payment || 0) > 0) {

@@ -21,4 +21,8 @@ router.get('/production-pl',      requireRole(...ALL_ROLES), ctrl.getProductionP
 // Warren's V2 dashboard: Managing Director only (his explicit request).
 router.get('/workforce-comparison', requireRole('managing_director'), require('../services/workforceComparison').getWorkforceComparison);
 
+router.get('/daily-control-room', requireRole('managing_director'), require('../services/dailyControlRoom').getDailyControlRoom);
+
+router.get('/daily-close', requireRole('managing_director'), require('../services/dailyCloseService').getDailyClose);
+
 module.exports = router;

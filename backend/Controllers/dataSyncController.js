@@ -73,6 +73,8 @@ async function downloadSync(req, res) {
   try {
     const { id } = req.params;
     const requestedFile = req.query.file || null;
+    res.set('Cache-Control', 'private, no-store');
+    res.set('Pragma', 'no-cache');
     await streamSyncFile(id, res, requestedFile);
   } catch (err) {
     console.error('[DATA-SYNC] Download sync error:', err);

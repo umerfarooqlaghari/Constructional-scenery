@@ -156,6 +156,9 @@ describe('POST /api/pay-runs/:id/process', () => {
     // recordWeeklyLabour is mocked so no extra queries
     dbMock.respond({ rows: [], rowCount: 0 });  // BEGIN
     dbMock.respond([{ id: 'pr-001', status: 'processed', processed_at: new Date().toISOString(), production_id: 'prod-1', week_ending_date: '2026-06-01' }]); // UPDATE RETURNING
+    dbMock.respond([{id:'ts-001',crew_member_id:'cm-001',status:'finalised',gross_total:3500,vat:0,grand_total:3500,employment_status:'paye',paye_withholding_rate:20}]);
+    dbMock.respond([{timesheet_id:'ts-001',crew_member_id:'cm-001',employment_type:'paye',gross_amount:3500,withholding_amount:700,net_amount:2800}]);
+    dbMock.respond({ rows: [], rowCount: 0 });  // recordWeeklyLabour source query (if not mocked)
     dbMock.respond({ rows: [], rowCount: 0 });  // COMMIT
 
     const res = await request(app)
@@ -169,6 +172,9 @@ describe('POST /api/pay-runs/:id/process', () => {
   test('MD processes a draft pay run — 200', async () => {
     dbMock.respond({ rows: [], rowCount: 0 });  // BEGIN
     dbMock.respond([{ id: 'pr-001', status: 'processed', processed_at: new Date().toISOString(), production_id: 'prod-1', week_ending_date: '2026-06-01' }]); // UPDATE RETURNING
+    dbMock.respond([{id:'ts-001',crew_member_id:'cm-001',status:'finalised',gross_total:3500,vat:0,grand_total:3500,employment_status:'paye',paye_withholding_rate:20}]);
+    dbMock.respond([{timesheet_id:'ts-001',crew_member_id:'cm-001',employment_type:'paye',gross_amount:3500,withholding_amount:700,net_amount:2800}]);
+    dbMock.respond({ rows: [], rowCount: 0 });  // recordWeeklyLabour source query (if not mocked)
     dbMock.respond({ rows: [], rowCount: 0 });  // COMMIT
     const res = await request(app)
       .post('/api/pay-runs/pr-001/process')
@@ -179,11 +185,24 @@ describe('POST /api/pay-runs/:id/process', () => {
   test('Coordinator processes a draft pay run — 200', async () => {
     dbMock.respond({ rows: [], rowCount: 0 });  // BEGIN
     dbMock.respond([{ id: 'pr-001', status: 'processed', processed_at: new Date().toISOString(), production_id: 'prod-1', week_ending_date: '2026-06-01' }]); // UPDATE RETURNING
+    dbMock.respond([{id:'ts-001',crew_member_id:'cm-001',status:'finalised',gross_total:3500,vat:0,grand_total:3500,employment_status:'paye',paye_withholding_rate:20}]);
+    dbMock.respond([{timesheet_id:'ts-001',crew_member_id:'cm-001',employment_type:'paye',gross_amount:3500,withholding_amount:700,net_amount:2800}]);
+    dbMock.respond({ rows: [], rowCount: 0 });  // recordWeeklyLabour source query (if not mocked)
     dbMock.respond({ rows: [], rowCount: 0 });  // COMMIT
     const res = await request(app)
       .post('/api/pay-runs/pr-001/process')
       .set(authHeader('coordinator'));
     expect(res.status).toBe(200);
+  });
+
+  test('Changed payment snapshot → 409 and rollback', async () => {
+    dbMock.respond([], [{id:'pr-001',production_id:'prod-1',week_ending_date:'2026-06-01',status:'processed'}],
+      [{id:'ts-001',crew_member_id:'cm-001',status:'finalised',gross_total:3600,vat:0,grand_total:3600,employment_status:'paye',paye_withholding_rate:20}],
+      [{timesheet_id:'ts-001',crew_member_id:'cm-001',employment_type:'paye',gross_amount:3500,withholding_amount:700,net_amount:2800}], []);
+    const res=await request(app).post('/api/pay-runs/pr-001/process').set(authHeader('accountant'));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('STALE_PAY_RUN');
+    expect(dbMock.queries.some(q=>q.sql==='ROLLBACK')).toBe(true);
   });
 
   test('Already processed → 409', async () => {

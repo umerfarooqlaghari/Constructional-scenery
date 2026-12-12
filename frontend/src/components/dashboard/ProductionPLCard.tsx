@@ -106,11 +106,24 @@ export default function ProductionPLCard() {
           {data && rows.length > 1 && (
             <tfoot className="bg-slate-50 border-t border-slate-200">
               <tr>
-                <td className="px-5 py-2.5 font-semibold text-slate-700">Total</td>
+                <td className="px-5 py-2.5 font-semibold text-slate-700">Budgeted subtotal</td>
                 <td className="px-3 py-2.5 text-right"><Money value={data.totals.budget_revenue} /></td>
-                <td className="px-3 py-2.5 text-right"><Money value={data.totals.labour_charged} /></td>
-                <td className="px-3 py-2.5 text-right"><Money value={data.totals.materials_charged} /></td>
+                <td className="px-3 py-2.5 text-right"><Money value={data.totals.budgeted_labour ?? rows.filter(p=>p.budget_revenue!=null).reduce((s,p)=>s+p.labour_charged,0)} /></td>
+                <td className="px-3 py-2.5 text-right"><Money value={data.totals.budgeted_materials ?? rows.filter(p=>p.budget_revenue!=null).reduce((s,p)=>s+p.materials_charged,0)} /></td>
                 <td className="px-5 py-2.5 text-right"><Money value={data.totals.profit_loss} signed /></td>
+              </tr>
+              {rows.some(p=>p.budget_revenue==null)&&<tr className="bg-amber-50">
+                <td className="px-5 py-2.5 text-amber-900 font-semibold">Unbudgeted costs</td>
+                <td className="px-3 py-2.5 text-right">—</td>
+                <td className="px-3 py-2.5 text-right"><Money value={data.totals.unbudgeted_labour ?? rows.filter(p=>p.budget_revenue==null).reduce((s,p)=>s+p.labour_charged,0)} /></td>
+                <td className="px-3 py-2.5 text-right"><Money value={data.totals.unbudgeted_materials ?? rows.filter(p=>p.budget_revenue==null).reduce((s,p)=>s+p.materials_charged,0)} /></td>
+                <td className="px-5 py-2.5 text-right">—</td>
+              </tr>}
+              <tr className="border-t border-slate-200">
+                <td className="px-5 py-2.5 font-semibold">All recorded costs</td><td className="px-3 py-2.5 text-right">—</td>
+                <td className="px-3 py-2.5 text-right"><Money value={data.totals.labour_charged}/></td>
+                <td className="px-3 py-2.5 text-right"><Money value={data.totals.materials_charged}/></td>
+                <td className="px-5 py-2.5 text-right">—</td>
               </tr>
             </tfoot>
           )}
@@ -120,7 +133,7 @@ export default function ProductionPLCard() {
         <p className="flex items-start gap-1.5 px-5 py-3 border-t border-slate-100 text-[11px] text-slate-400">
           <Info size={12} className="mt-px flex-shrink-0" />
           <span>
-            Profit / Loss = Budget − Labour − Materials, for productions with a budget (green = profit, red = loss).
+            Profit / Loss = Budget − Labour − Materials for the budgeted subtotal only. Unbudgeted costs are separate; no company-wide profit is inferred.
             {data.totals.budgeted_count === 0 && ' No production has a budget yet — use “Set budget”.'}
             {management > 0 && ` Management costs (${gbp(management)}, on universal management set codes) are kept out of production figures.`}
           </span>

@@ -1,3 +1,4 @@
+const { poAmounts } = require('../services/financialMath');
 const db = require('../config/db');
 const csvParse = require('csv-parse/sync');
 const { recordSupplierCost } = require('../services/costReportService');
@@ -154,23 +155,9 @@ const importCSV = async (req, res) => {
       if (!netStr) {
         throw new Error('Net Amount is required');
       }
-      const netAmount = parseFloat(netStr);
-      if (isNaN(netAmount) || netAmount < 0) {
-        throw new Error('Net Amount must be a non-negative number');
-      }
-
-      // 5. VAT & Gross Amount
       const vatStr = row['VAT']?.trim();
-      const vat = vatStr ? parseFloat(vatStr) : Math.round(netAmount * 0.20 * 100) / 100;
-      if (isNaN(vat) || vat < 0) {
-        throw new Error('VAT must be a non-negative number');
-      }
-
       const grossStr = row['Gross Amount']?.trim();
-      const grossAmount = grossStr ? parseFloat(grossStr) : Math.round((netAmount + vat) * 100) / 100;
-      if (isNaN(grossAmount) || grossAmount < 0) {
-        throw new Error('Gross Amount must be a non-negative number');
-      }
+      const { net: netAmount, vat, gross: grossAmount } = poAmounts(netStr, vatStr || undefined, grossStr || undefined);
 
       // 6. Payment Method normalization
       let paidFrom = row['Payment Method']?.trim().toLowerCase().replace(/\s+/g, '_') || null;

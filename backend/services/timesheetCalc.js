@@ -2,8 +2,8 @@
  * TECH-01 — the single source of truth for timesheet rates and weekly totals.
  *
  * Used by saveEntries, the roll-forward in createTimesheet, and production-wide recalculation (CS-08).
- * The maths here is moved verbatim from timesheetsController.saveEntries — do not change it without
- * updating tests/timesheetCalc.test.js, which pins it against the original implementation.
+ * FIN-02: round each payable component to pence before adding, then calculate VAT from that net.
+ * Historical stored/finalised totals are not automatically rewritten.
  *
  * Money rules (unchanged):
  *   - Saturday is a normal day; only Sunday is premium (double time).
@@ -14,6 +14,8 @@
  * CS-08: `multiplier` (commercial rate card) scales the rate-card daily and OT rates, rounded to 2 dp
  * per rate. A manual rate_override is used exactly as entered and is never multiplied.
  */
+
+const { pence, pounds, scaled, mulScaled, vat20 } = require('./financialMath');
 
 const MEAL_RATES = { breakfast: 5.00, lunch: 10.00, supper: 10.00 };
 
@@ -155,24 +157,26 @@ const computeTotals = (rows, { dailyRate, otRate, sundayRate = null }, crew) => 
   // Saturday has no weekend premium; paid at normal day rate. Only Sunday has premium (double time).
   const stdDays   = worked.filter(e => e.day_of_week !== 'Sunday').length;
 
-  const weeklyRate        = dailyRate * stdDays;
+  const weeklyRate        = pounds(pence(dailyRate) * stdDays);
   const sixthDayPayment   = 0;
-  const seventhDayPayment = sunday ? sundayRateOf({ dailyRate, sundayRate }) : 0;
-  const totalOT           = rows.reduce((s, e) => s + e.overtime_hours, 0);
-  const overtimeAmount    = totalOT * otRate;
+  const seventhDayPayment = sunday ? pounds(pence(sundayRateOf({ dailyRate, sundayRate }))) : 0;
+  const totalOT           = rows.reduce((s, e) => s + scaled(e.overtime_hours, 2), 0);
+  const overtimeAmount    = pounds(mulScaled(totalOT, pence(otRate), 100));
 
   const mealAllowance = rows.reduce((s, e) => {
     const b = e.meal_allowance_breakfast != null ? e.meal_allowance_breakfast : (e.meal_breakfast ? MEAL_RATES.breakfast : 0);
     const l = e.meal_allowance_lunch     != null ? e.meal_allowance_lunch     : (e.meal_lunch     ? MEAL_RATES.lunch     : 0);
     const sup = e.meal_allowance_supper  != null ? e.meal_allowance_supper    : (e.meal_supper    ? MEAL_RATES.supper    : 0);
-    return s + b + l + sup;
-  }, 0);
+    return s + pence(b) + pence(l) + pence(sup);
+  }, 0) / 100;
 
-  const mileageAndTravel = rows.reduce((s, e) => s + e.travel + e.mileage + e.per_diem + e.ad_hoc_reimbursement, 0);
-  const grossTotal       = weeklyRate + sixthDayPayment + seventhDayPayment + overtimeAmount + mealAllowance + mileageAndTravel;
+  const mileageAndTravel = rows.reduce((s, e) => s + pence(e.travel) + pence(e.mileage) + pence(e.per_diem) + pence(e.ad_hoc_reimbursement), 0) / 100;
+  const netPence         = [weeklyRate, sixthDayPayment, seventhDayPayment, overtimeAmount, mealAllowance, mileageAndTravel].reduce((s, v) => s + pence(v), 0);
+  const grossTotal       = pounds(netPence);
   const vatRegistered    = crew.employment_status === 'self_employed' && !!crew.vat_registration_number;
-  const vat              = vatRegistered ? grossTotal * 0.20 : 0;
-  const grandTotal       = grossTotal + vat;
+  const vatPence         = vatRegistered ? vat20(netPence) : 0;
+  const vat              = pounds(vatPence);
+  const grandTotal       = pounds(netPence + vatPence);
 
   return {
     weekly_rate:          weeklyRate,

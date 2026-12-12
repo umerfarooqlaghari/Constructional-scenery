@@ -1,4 +1,6 @@
 const db = require('../config/db');
+const { pence, pounds, withholding } = require('../services/financialMath');
+const { reconcilePayRun } = require('../services/payRunIntegrity');
 const { encrypt, decrypt } = require('../config/crypto');
 const { recordWeeklyLabour } = require('../services/labourCostService');
 const { logAudit } = require('../services/auditService');
@@ -86,9 +88,8 @@ const getPayRunPreview = async (req, res) => {
     const items = timesheets.map(ts => {
       const gross        = parseFloat(ts.grand_total || 0);
       const isPAYE       = ts.employment_status === 'paye';
-      const withholdRate = isPAYE ? parseFloat(ts.paye_withholding_rate || 0) / 100 : 0;
-      const withholdAmt  = Math.round(gross * withholdRate * 100) / 100;
-      const netAmount    = Math.round((gross - withholdAmt) * 100) / 100;
+      const withholdAmt  = withholding(gross, isPAYE ? (ts.paye_withholding_rate || 0) : 0);
+      const netAmount    = pounds(pence(gross) - pence(withholdAmt));
 
       return {
         timesheet_id:       ts.id,
@@ -219,8 +220,7 @@ const createPayRun = async (req, res) => {
     const items = timesheets.map(ts => {
       const gross        = parseFloat(ts.grand_total || 0);
       const isPAYE       = ts.employment_status === 'paye';
-      const withholdRate = isPAYE ? parseFloat(ts.paye_withholding_rate || 0) / 100 : 0;
-      const withholdAmt  = Math.round(gross * withholdRate * 100) / 100;
+      const withholdAmt  = withholding(gross, isPAYE ? (ts.paye_withholding_rate || 0) : 0);
 
       return {
         pay_run_id:         payRun.id,
@@ -229,7 +229,7 @@ const createPayRun = async (req, res) => {
         employment_type:    ts.employment_status,
         gross_amount:       gross,
         withholding_amount: withholdAmt,
-        net_amount:         Math.round((gross - withholdAmt) * 100) / 100,
+        net_amount:         pounds(pence(gross) - pence(withholdAmt)),
         sort_code:          encrypt(decrypt(ts.sort_code)),
         account_number:     encrypt(decrypt(ts.account_number)),
         account_name:       encrypt(decrypt(ts.account_name)),
@@ -358,8 +358,25 @@ const processPayRun = async (req, res) => {
       return res.status(409).json({ error: 'ALREADY_PROCESSED', message: 'This pay run has already been processed' });
     }
 
-    // Feed labour costs into Cost Report (same transaction — rolls back on failure)
-    await recordWeeklyLabour(pr.week_ending_date, pr.production_id, client);
+    // Reconcile the saved payment snapshot under row locks before committing ledger costs.
+    const { rows: current } = await client.query(
+      `SELECT t.id,t.crew_member_id,t.status,t.gross_total,t.vat,t.grand_total,
+              cm.employment_status,cm.paye_withholding_rate
+         FROM timesheets t JOIN crew_members cm ON cm.id=t.crew_member_id
+         WHERE t.production_id=$1 AND t.week_ending_date=$2
+         ORDER BY t.id FOR UPDATE OF t,cm`,
+      [pr.production_id,pr.week_ending_date]
+    );
+    const { rows: items } = await client.query(
+      'SELECT timesheet_id,crew_member_id,employment_type,gross_amount,withholding_amount,net_amount FROM pay_run_items WHERE pay_run_id=$1 FOR UPDATE',
+      [pr.id]
+    );
+    if (!reconcilePayRun(current,items)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({error:'STALE_PAY_RUN',message:'Pay run no longer reconciles to finalised timesheets. Review the figures and recreate the draft.'});
+    }
+    // Book exactly the validated payment population, never newly added timesheets.
+    await recordWeeklyLabour(pr.week_ending_date, pr.production_id, client, current.map(t=>t.id));
 
     await client.query('COMMIT');
     res.json({ message: 'Pay run processed. Labour costs fed into Cost Report.', pay_run: pr });
